@@ -1,7 +1,7 @@
 -- PRISMAR SUITE · Productos (estado final consolidado)
 -- -----------------------------------------------------------------------------
 -- Equivale a: supabase/migrations/20261213000300_create_productos_secure.sql
--- (tabla public.productos y objetos propios).
+-- (tabla public.productos y objetos propios) y de supabase/migrations/20261219000000_productos_nombre_empresa_unique.sql.
 -- Requiere: 01_users.sql, 02_tallas.sql, 03_empresas.sql, 04_tipo_prenda.sql
 
 begin;
@@ -49,7 +49,7 @@ create table public.productos (
   updated_at timestamptz not null default now(),
 
   constraint productos_pkey primary key (id),
-  constraint productos_nombre_unique unique (nombre),
+  constraint productos_nombre_empresa_unique unique nulls not distinct (nombre, empresa_id),
   constraint productos_tipo_prenda_id_fkey
     foreign key (tipo_prenda_id) references public.tipo_prenda (id) on delete restrict,
   constraint productos_empresa_id_fkey
@@ -66,7 +66,7 @@ comment on table public.productos is
   'Producto general de Prismar. Cada producto agrupa una o más variantes por talla.';
 
 comment on column public.productos.nombre is
-  'Nombre canónico: UPPERCASE, sin espacios externos, entre 1 y 120 caracteres. Único incluso para productos inactivos.';
+  'Nombre canónico: UPPERCASE, sin espacios externos, entre 1 y 120 caracteres. Único por empresa, también para productos inactivos y para los que no tienen empresa asignada.';
 
 comment on column public.productos.tipo_prenda_id is
   'Tipo de prenda opcional (public.tipo_prenda). ON DELETE RESTRICT.';

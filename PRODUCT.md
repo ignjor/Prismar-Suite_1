@@ -112,11 +112,11 @@ La fuente de verdad es `public.users.role`; nunca se usa `user_metadata`. Los ro
 
 ## 5. Productos y variantes
 
-- `public.productos`: nombre único y canónico (MAYÚSCULAS, 1–120), tipo de prenda y empresa opcionales, `activo` y `updated_at`.
+- `public.productos`: nombre canónico (MAYÚSCULAS, 1–120) y único por empresa: la combinación `(nombre, empresa_id)` es única con `NULLS NOT DISTINCT`, de modo que dos empresas pueden tener el mismo nombre, pero no dentro de la misma empresa ni entre productos sin empresa asignada; tipo de prenda y empresa opcionales, `activo` y `updated_at`.
 - `public.producto_variantes`: una fila por talla del producto, `UNIQUE (producto_id, talla_id)`, precio CLP entero `>= 0` y stock entero `>= 0` o `NULL` (sin dato).
 - Un producto debe tener al menos una variante; la regla se comprueba con constraint triggers diferidos.
 - El listado agrupa por empresa según el `"order"` de Empresas (grupos cerrados por defecto) y ordena los productos por `updated_at DESC`.
-- Desactivar un producto no libera su nombre y lo excluye de los selectores de pedidos nuevos; las líneas históricas no se alteran.
+- Desactivar un producto no libera su combinación de nombre y empresa y lo excluye de los selectores de pedidos nuevos; las líneas históricas no se alteran.
 - La eliminación definitiva está reservada a Admin y elimina las variantes en cascada.
 
 ## 6. Pedidos y copias históricas
