@@ -1,5 +1,13 @@
 # Progreso
 
+## 2026-12-27 · Productos: unicidad (nombre, empresa_id) con NULLS NOT DISTINCT
+
+- `public.productos` deja de exigir unicidad global de `nombre`: se retira `productos_nombre_unique` y se crea `productos_nombre_empresa_unique` (`UNIQUE NULLS NOT DISTINCT (nombre, empresa_id)`). Mismo nombre en empresas distintas permitido; duplicado dentro de la misma empresa o entre productos sin empresa asignada rechazado; los inactivos conservan su combinación.
+- La API de productos traduce el `23505` por nombre de restricción/índice a un mensaje comprensible según la empresa seleccionada; el listado y el selector de Pedidos siguen usando UUID de producto.
+- Pruebas: `08_productos.test.sql` 99/99 pgTAP (base local y dos bases temporales con el esquema consolidado), `productos-rls.local.mjs` 40/40 HTTP, script manual idempotente validado dos veces y matriz de comportamiento equivalente en la estrategia de índices parciales. `10_pedidos` #57 y `13_pedido_entregado_pagos` conservan sus fallos preexistentes. Commit `a12335c`; sin aplicar en remoto.
+
+# Progreso
+
 ## 2026-12-18 · Dashboard: Pedidos creados y Valor de pedidos solo con pedidos activos
 
 - Migración `supabase/migrations/20261218000100_dashboard_indicadores_pedidos_activos.sql` y `supabase/schema/14_dashboard_rpc.sql`: el CTE `mes_pedidos` de `dashboard_resumen` filtra `p.activo`, por lo que «Pedidos creados» y «Valor de pedidos» del mes seleccionado solo contabilizan pedidos activos (entregados activos incluidos). Se conservan el total oficial `SUM(precio × cantidad)`, la firma, el retorno jsonb, `SECURITY INVOKER` y los privilegios; el gráfico, los pagos, las cuentas por cobrar y Últimos pedidos no cambian.

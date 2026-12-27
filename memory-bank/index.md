@@ -12,6 +12,9 @@ Memoria técnica local (excluida de Git por `.gitignore`). Registra solo conocim
 
 ## Hechos verificados (resumen)
 
+- **Unicidad de productos por empresa (2026-12-27):** `public.productos` usa `productos_nombre_empresa_unique` (`UNIQUE NULLS NOT DISTINCT (nombre, empresa_id)`) en lugar de la unicidad global `productos_nombre_unique`; verificado con pgTAP 99/99 (`08_productos`) y 40/40 HTTP (`productos-rls.local.mjs`). Migración `20261219000000`, snippet manual `20261219`, README/PRODUCT.md actualizados. Nada aplicado en remoto.
+
+
 - **SQL consolidado (2026-12-16):** supabase/migrations/ conserva las 15 migraciones históricas sin cambios; supabase/schema/ contiene 12 archivos con el estado final (validado en PostgreSQL 17 temporal: 11 tablas, 35 políticas, 65 funciones, 33 triggers, 35 índices, EFECTIVO); supabase/snippets/ solo conserva 20261214_recrear_cuenta_efectivo.sql. Notas del taller persistentes en public.notas (máximo 10) y filtro «Todos» en /pedidos. README.md y mejoras.md actualizados.
 
 - **QR por pedido y pagos en entregados (2026-12-15, sin aplicar):** el QR del ticket codifica `https://prismar-suite.jorqware.workers.dev/pedido/{uuid}` mediante `crearUrlQrPedido` (UUID real; id inválido no emite QR); vista previa y ESC/POS comparten el modelo sin cambiar protocolo. Nueva migración `20261215000100_pedido_entregado_pagos.sql` con RPC `update_pedido_pagos` (solo pagos, permitida en pedidos entregados; no toca `pedidos` ni `pedido_items`); misma RPC en el snippet `20261214_cuentas_bancarias_pagos.sql`. Prueba pgTAP `13_pedido_entregado_pagos.test.sql` (35 aserciones) creada sin ejecutar (Docker no disponible). Vale la verificación de frontend (`lint`, `tsc`, `build`, detector y prueba Node del QR/ESC/POS); el backend SQL queda pendiente de aplicar y validar en local.
