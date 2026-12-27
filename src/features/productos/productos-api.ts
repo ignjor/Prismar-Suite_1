@@ -59,14 +59,54 @@ const FALLBACK_MESSAGES: Record<ErrorScope, string> = {
   status: 'No se pudo cambiar el estado del producto.',
 }
 
-function describeProductosError(error: PostgrestError, scope: ErrorScope): string {
+const MENSAJE_TALLA_REPETIDA = 'No puedes repetir la misma talla en un producto.'
+
+/**
+ * Objetos únicos que impiden repetir el nombre dentro de una misma empresa:
+ * la restricción combinada (nombre, empresa_id) y, en PostgreSQL anterior a 15,
+ * los índices únicos parciales equivalentes (`empresa_id` informado y `NULL`).
+ */
+const PRODUCTO_NOMBRE_UNIQUE_OBJECTS = [
+  'productos_nombre_empresa_unique',
+  'productos_nombre_sin_empresa_unique',
+]
+
+type ErrorContext = {
+  /** `true`/`false` cuando la operación conoce la empresa; `undefined` si no. */
+  empresaSeleccionada?: boolean
+}
+
+function esNombreDeProductoDuplicado(error: PostgrestError): boolean {
+  return PRODUCTO_NOMBRE_UNIQUE_OBJECTS.some((objeto) => error.message.includes(objeto))
+}
+
+function mensajeNombreDuplicado(empresaSeleccionada: boolean | undefined): string {
+  if (empresaSeleccionada === false) {
+    return 'Ya existe un producto con ese nombre sin empresa asignada.'
+  }
+
+  if (empresaSeleccionada === true) {
+    return 'Ya existe un producto con ese nombre en la empresa seleccionada.'
+  }
+
+  return 'Ya existe un producto con ese nombre en la misma empresa.'
+}
+
+function describeProductosError(
+  error: PostgrestError,
+  scope: ErrorScope,
+  context: ErrorContext = {},
+): string {
   if (error.code === '23505') {
-    if (error.message.includes('producto_variantes_producto_talla_unique')) {
-      return 'No puedes repetir la misma talla en un producto.'
+    if (
+      error.message.includes('producto_variantes_producto_talla_unique') ||
+      (/talla/i.test(error.message) && /repet/i.test(error.message))
+    ) {
+      return MENSAJE_TALLA_REPETIDA
     }
 
-    if (/talla/i.test(error.message) && /repet/i.test(error.message)) {
-      return 'No puedes repetir la misma talla en un producto.'
+    if (esNombreDeProductoDuplicado(error)) {
+      return mensajeNombreDuplicado(context.empresaSeleccionada)
     }
 
     return 'Ya existe un producto con ese nombre.'
@@ -211,7 +251,11 @@ export async function createProducto(input: ProductoInput): Promise<string> {
     p_variantes: toVariantesPayload(input.variantes),
   })
 
-  if (error) throw new Error(describeProductosError(error, 'create'))
+  if (error) {
+    throw new Error(
+      describeProductosError(error, 'create', { empresaSeleccionada: input.empresaId !== null }),
+    )
+  }
 
   if (!data) {
     throw new Error('No se pudo crear el producto. Inténtalo nuevamente.')
@@ -229,7 +273,11 @@ export async function updateProducto(id: string, input: ProductoInput): Promise<
     p_variantes: toVariantesPayload(input.variantes),
   })
 
-  if (error) throw new Error(describeProductosError(error, 'update'))
+  if (error) {
+    throw new Error(
+      describeProductosError(error, 'update', { empresaSeleccionada: input.empresaId !== null }),
+    )
+  }
 }
 
 export async function setProductoActivo(id: string, activo: boolean): Promise<void> {

@@ -6,7 +6,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(78);
+select plan(99);
 
 -- Aislamiento: los datos del stack local no alteran las aserciones. La
 -- transacción termina en rollback y los restaura.
@@ -38,7 +38,18 @@ select has_table('public', 'productos', 'Existe public.productos');
 select has_table('public', 'producto_variantes', 'Existe public.producto_variantes');
 select has_pk('public', 'productos', 'public.productos tiene clave primaria');
 select has_pk('public', 'producto_variantes', 'public.producto_variantes tiene clave primaria');
-select has_index('public', 'productos', 'productos_nombre_unique', 'El nombre del producto es único');
+select has_index(
+  'public',
+  'productos',
+  'productos_nombre_empresa_unique',
+  'La combinación de nombre y empresa es única'
+);
+select hasnt_index(
+  'public',
+  'productos',
+  'productos_nombre_unique',
+  'La unicidad global del nombre ya no existe'
+);
 select has_index(
   'public',
   'producto_variantes',
@@ -253,10 +264,13 @@ select is(
   'Cada talla conserva su precio independiente'
 );
 
+-- Matriz de unicidad: la combinación (nombre, empresa_id) es la única regla ---
+
 select throws_ok(
   $$
   select public.create_producto_with_variantes(
-    'FALDA MEZCLILLA', null, null,
+    'FALDA MEZCLILLA', null,
+    (select id from public.empresas where nombre = 'COLEGIO A'),
     jsonb_build_array(
       jsonb_build_object('talla_id', (select id from public.tallas where nombre = 'S'), 'precio', 1000)
     )
@@ -264,7 +278,234 @@ select throws_ok(
   $$,
   '23505',
   null,
-  'No se puede repetir el nombre de un producto'
+  'Mismo nombre en la misma empresa se rechaza con 23505'
+);
+select throws_like(
+  $$
+  select public.create_producto_with_variantes(
+    'FALDA MEZCLILLA', null,
+    (select id from public.empresas where nombre = 'COLEGIO A'),
+    jsonb_build_array(
+      jsonb_build_object('talla_id', (select id from public.tallas where nombre = 'S'), 'precio', 1000)
+    )
+  )
+  $$,
+  '%productos_nombre_empresa_unique%',
+  'El rechazo identifica la restricción productos_nombre_empresa_unique'
+);
+select lives_ok(
+  $$
+  select public.create_producto_with_variantes(
+    'FALDA MEZCLILLA', null,
+    (select id from public.empresas where nombre = 'COLEGIO B'),
+    jsonb_build_array(
+      jsonb_build_object('talla_id', (select id from public.tallas where nombre = 'S'), 'precio', 1000)
+    )
+  )
+  $$,
+  'Mismo nombre en otra empresa se permite'
+);
+select is(
+  (select count(*) from public.productos where nombre = 'FALDA MEZCLILLA'),
+  2::bigint,
+  'Conviven dos productos con el mismo nombre en empresas distintas'
+);
+select lives_ok(
+  $$
+  select public.create_producto_with_variantes(
+    'FALDA NUEVA', null,
+    (select id from public.empresas where nombre = 'COLEGIO A'),
+    jsonb_build_array(
+      jsonb_build_object('talla_id', (select id from public.tallas where nombre = 'S'), 'precio', 1000)
+    )
+  )
+  $$,
+  'Distinto nombre en la misma empresa se permite'
+);
+select lives_ok(
+  $$
+  select public.create_producto_with_variantes(
+    'POLERA NUEVA', null,
+    (select id from public.empresas where nombre = 'COLEGIO B'),
+    jsonb_build_array(
+      jsonb_build_object('talla_id', (select id from public.tallas where nombre = 'S'), 'precio', 1000)
+    )
+  )
+  $$,
+  'Distinto nombre en distinta empresa se permite'
+);
+select lives_ok(
+  $$
+  select public.create_producto_with_variantes(
+    'PRODUCTO SIN EMPRESA', null, null,
+    jsonb_build_array(
+      jsonb_build_object('talla_id', (select id from public.tallas where nombre = 'S'), 'precio', 1000)
+    )
+  )
+  $$,
+  'Un producto sin empresa se crea con un nombre libre'
+);
+select throws_ok(
+  $$
+  select public.create_producto_with_variantes(
+    'PRODUCTO SIN EMPRESA', null, null,
+    jsonb_build_array(
+      jsonb_build_object('talla_id', (select id from public.tallas where nombre = 'S'), 'precio', 1000)
+    )
+  )
+  $$,
+  '23505',
+  null,
+  'Dos productos sin empresa asignada no pueden repetir nombre'
+);
+select throws_ok(
+  $$
+  select public.create_producto_with_variantes(
+    '  producto sin empresa  ', null, null,
+    jsonb_build_array(
+      jsonb_build_object('talla_id', (select id from public.tallas where nombre = 'S'), 'precio', 1000)
+    )
+  )
+  $$,
+  '23505',
+  null,
+  'La unicidad compara el nombre normalizado (UPPERCASE y sin espacios externos)'
+);
+select lives_ok(
+  $$
+  select public.create_producto_with_variantes(
+    'PRODUCTO SIN EMPRESA', null,
+    (select id from public.empresas where nombre = 'COLEGIO A'),
+    jsonb_build_array(
+      jsonb_build_object('talla_id', (select id from public.tallas where nombre = 'S'), 'precio', 1000)
+    )
+  )
+  $$,
+  'Un producto sin empresa y otro con empresa pueden compartir nombre'
+);
+select throws_ok(
+  $$
+  insert into public.productos (nombre, empresa_id)
+  values ('FALDA MEZCLILLA', (select id from public.empresas where nombre = 'COLEGIO A'))
+  $$,
+  '23505',
+  null,
+  'PostgreSQL rechaza la combinación duplicada incluso con INSERT directo'
+);
+select throws_ok(
+  $$
+  select public.update_producto_with_variantes(
+    (select p.id
+       from public.productos p
+       join public.empresas e on e.id = p.empresa_id
+      where p.nombre = 'FALDA MEZCLILLA' and e.nombre = 'COLEGIO B'),
+    'FALDA MEZCLILLA', null,
+    (select id from public.empresas where nombre = 'COLEGIO A'),
+    jsonb_build_array(
+      jsonb_build_object(
+        'id', (select v.id
+                 from public.producto_variantes v
+                 join public.productos p on p.id = v.producto_id
+                 join public.empresas e on e.id = p.empresa_id
+                where p.nombre = 'FALDA MEZCLILLA' and e.nombre = 'COLEGIO B'),
+        'talla_id', (select id from public.tallas where nombre = 'S'),
+        'precio', 1000
+      )
+    )
+  )
+  $$,
+  '23505',
+  null,
+  'Cambiar la empresa hacia una donde la combinación ya existe se rechaza'
+);
+select is(
+  (
+    select e.nombre || '|' || count(v.id)
+    from public.productos p
+    join public.empresas e on e.id = p.empresa_id
+    join public.producto_variantes v on v.producto_id = p.id
+    where p.nombre = 'FALDA MEZCLILLA' and e.nombre = 'COLEGIO B'
+    group by e.nombre
+  ),
+  'COLEGIO B|1',
+  'La actualización rechazada conserva la empresa y las variantes del producto'
+);
+select lives_ok(
+  $$
+  select public.update_producto_with_variantes(
+    (select p.id
+       from public.productos p
+       join public.empresas e on e.id = p.empresa_id
+      where p.nombre = 'FALDA MEZCLILLA' and e.nombre = 'COLEGIO B'),
+    'FALDA MEZCLILLA', null, null,
+    jsonb_build_array(
+      jsonb_build_object(
+        'id', (select v.id
+                 from public.producto_variantes v
+                 join public.productos p on p.id = v.producto_id
+                 join public.empresas e on e.id = p.empresa_id
+                where p.nombre = 'FALDA MEZCLILLA' and e.nombre = 'COLEGIO B'),
+        'talla_id', (select id from public.tallas where nombre = 'S'),
+        'precio', 1000
+      )
+    )
+  )
+  $$,
+  'Cambiar la empresa de un producto a otra distinta se permite'
+);
+select is(
+  (
+    select count(*)
+    from public.productos p
+    where p.nombre = 'FALDA MEZCLILLA' and p.empresa_id is null
+  ),
+  1::bigint,
+  'El producto editado queda en el grupo sin empresa asignada'
+);
+select throws_ok(
+  $$
+  select public.update_producto_with_variantes(
+    (select p.id from public.productos p
+      where p.nombre = 'FALDA MEZCLILLA' and p.empresa_id is null),
+    'PRODUCTO SIN EMPRESA', null, null,
+    jsonb_build_array(
+      jsonb_build_object('talla_id', (select id from public.tallas where nombre = 'M'), 'precio', 1000)
+    )
+  )
+  $$,
+  '23505',
+  null,
+  'Renombrar un producto hacia una combinación ocupada se rechaza'
+);
+select is(
+  (
+    select t.nombre
+    from public.productos p
+    join public.producto_variantes v on v.producto_id = p.id
+    join public.tallas t on t.id = v.talla_id
+    where p.nombre = 'FALDA MEZCLILLA' and p.empresa_id is null
+  ),
+  'S',
+  'La RPC de actualización rechazada conserva las variantes anteriores'
+);
+
+-- Limpieza de los productos temporales de la matriz de unicidad.
+select lives_ok(
+  $$
+  delete from public.productos
+   where nombre <> 'FALDA MEZCLILLA'
+      or empresa_id is distinct from (select id from public.empresas where nombre = 'COLEGIO A')
+  $$,
+  'Los productos temporales de la matriz se eliminan sin afectar al producto original'
+);
+select is(
+  (
+    select string_agg(p.nombre || '|' || e.nombre, ',')
+    from public.productos p
+    join public.empresas e on e.id = p.empresa_id
+  ),
+  'FALDA MEZCLILLA|COLEGIO A',
+  'Tras la limpieza queda solo el producto original en su empresa'
 );
 select throws_ok(
   $$
@@ -408,7 +649,8 @@ select lives_ok(
 select throws_ok(
   $$
   select public.create_producto_with_variantes(
-    'FALDA MEZCLILLA', null, null,
+    'FALDA MEZCLILLA', null,
+    (select id from public.empresas where nombre = 'COLEGIO A'),
     jsonb_build_array(
       jsonb_build_object('talla_id', (select id from public.tallas where nombre = 'S'), 'precio', 1000)
     )
@@ -416,7 +658,27 @@ select throws_ok(
   $$,
   '23505',
   null,
-  'Un producto inactivo conserva su nombre único'
+  'Un producto inactivo conserva su combinación de nombre y empresa'
+);
+select lives_ok(
+  $$
+  select public.create_producto_with_variantes(
+    'FALDA MEZCLILLA', null,
+    (select id from public.empresas where nombre = 'COLEGIO B'),
+    jsonb_build_array(
+      jsonb_build_object('talla_id', (select id from public.tallas where nombre = 'S'), 'precio', 1000)
+    )
+  )
+  $$,
+  'Un producto inactivo no bloquea el mismo nombre en otra empresa'
+);
+select lives_ok(
+  $$
+  delete from public.productos
+   where nombre = 'FALDA MEZCLILLA'
+     and empresa_id = (select id from public.empresas where nombre = 'COLEGIO B')
+  $$,
+  'Se elimina el producto temporal creado en la otra empresa'
 );
 select lives_ok(
   $$ update public.productos set activo = true where nombre = 'FALDA MEZCLILLA' $$,

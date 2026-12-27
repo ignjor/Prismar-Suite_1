@@ -352,14 +352,80 @@ async function main() {
     body: {
       p_nombre: PRODUCTO_NAME,
       p_tipo_prenda_id: null,
+      p_empresa_id: empresaRow.id,
+      p_variantes: [{ talla_id: tallaIds.a, precio: 1000 }],
+    },
+  })
+  check(
+    'PostgreSQL rechaza el mismo nombre en la misma empresa (23505)',
+    nombreDuplicado.status === 409 &&
+      nombreDuplicado.json?.code === '23505' &&
+      /productos_nombre_empresa_unique/.test(nombreDuplicado.text),
+    errorDetail(nombreDuplicado),
+  )
+
+  const mismoNombreSinEmpresa = await request('/rest/v1/rpc/create_producto_with_variantes', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      p_nombre: PRODUCTO_NAME,
+      p_tipo_prenda_id: null,
+      p_empresa_id: null,
+      p_variantes: [{ talla_id: tallaIds.a, precio: 1000 }],
+    },
+  })
+  const productoSinEmpresaId =
+    typeof mismoNombreSinEmpresa.json === 'string' ? mismoNombreSinEmpresa.json : null
+  if (productoSinEmpresaId) createdProductos.push(productoSinEmpresaId)
+  check(
+    'El mismo nombre se permite en el grupo sin empresa asignada',
+    mismoNombreSinEmpresa.status === 200 && Boolean(productoSinEmpresaId),
+    errorDetail(mismoNombreSinEmpresa),
+  )
+
+  const nombreSinEmpresaDuplicado = await request('/rest/v1/rpc/create_producto_with_variantes', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      p_nombre: PRODUCTO_NAME,
+      p_tipo_prenda_id: null,
       p_empresa_id: null,
       p_variantes: [{ talla_id: tallaIds.a, precio: 1000 }],
     },
   })
   check(
-    'PostgreSQL rechaza un nombre de producto duplicado (23505)',
-    nombreDuplicado.status === 409 && nombreDuplicado.json?.code === '23505',
-    errorDetail(nombreDuplicado),
+    'Dos productos sin empresa asignada no pueden repetir nombre (23505)',
+    nombreSinEmpresaDuplicado.status === 409 &&
+      nombreSinEmpresaDuplicado.json?.code === '23505',
+    errorDetail(nombreSinEmpresaDuplicado),
+  )
+
+  const nombreConcurrente = `concurrente ${SUFFIX}`
+  const concurrentes = await Promise.all(
+    [0, 1].map(() =>
+      request('/rest/v1/rpc/create_producto_with_variantes', {
+        method: 'POST',
+        token: adminToken,
+        body: {
+          p_nombre: nombreConcurrente,
+          p_tipo_prenda_id: null,
+          p_empresa_id: null,
+          p_variantes: [{ talla_id: tallaIds.a, precio: 1000 }],
+        },
+      }),
+    ),
+  )
+  for (const respuesta of concurrentes) {
+    if (typeof respuesta.json === 'string') createdProductos.push(respuesta.json)
+  }
+  const concurrentesCreados = concurrentes.filter((respuesta) => respuesta.status === 200)
+  const concurrentesRechazados = concurrentes.filter(
+    (respuesta) => respuesta.status === 409 && respuesta.json?.code === '23505',
+  )
+  check(
+    'Dos creaciones concurrentes de la misma combinación dejan exactamente un producto',
+    concurrentesCreados.length === 1 && concurrentesRechazados.length === 1,
+    concurrentes.map((respuesta) => respuesta.status).join('/'),
   )
 
   const tallaDuplicada = await request('/rest/v1/rpc/create_producto_with_variantes', {
@@ -605,12 +671,12 @@ async function main() {
     body: {
       p_nombre: PRODUCTO_NAME,
       p_tipo_prenda_id: null,
-      p_empresa_id: null,
+      p_empresa_id: empresaRow.id,
       p_variantes: [{ talla_id: tallaIds.a, precio: 1000 }],
     },
   })
   check(
-    'Un producto inactivo conserva su nombre único (23505)',
+    'Un producto inactivo conserva su combinación de nombre y empresa (23505)',
     duplicadoInactivo.status === 409 && duplicadoInactivo.json?.code === '23505',
     errorDetail(duplicadoInactivo),
   )
